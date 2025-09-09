@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>GPT-5 Neural Quest: Gulpington Edition</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #000;
+        }
+
+        #hud {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 10;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            color: #00ffff;
+            background: rgba(0, 0, 0, .4);
+            padding: 8px 12px;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+
+        #inventory {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            z-index: 10;
+            width: 220px;
+            background: rgba(0, 0, 0, .55);
+            color: #fff;
+            border: 1px solid rgba(0, 255, 255, .25);
+            padding: 10px;
+            border-radius: 10px;
+            font-family: system-ui, sans-serif;
+            display: none;
+        }
+
+        #banner {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ffea00;
+            font-family: Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif;
+            font-size: 36px;
+            letter-spacing: 2px;
+            text-shadow: 0 0 12px #ffea00, 0 0 30px #ff00a8;
+            display: none;
+            z-index: 12;
+        }
+
+        .nametag {
+            position: absolute;
+            color: #fff;
+            font-size: 12px;
+            font-family: monospace;
+            text-shadow: 0 0 4px #000;
+            pointer-events: none;
+            z-index: 9;
+        }
+    </style>
+</head>
+
+<body>
+    <audio id="bg-music" auto loop>
+        <source
+            src="https://cdn.pixabay.com/download/audio/2023/01/06/audio_1c0d2e8c23.mp3?filename=lofi-study-112191.mp3"
+            type="audio/mpeg">
+    </audio>
+
+    <div id="hud">
+        <div>🏙️ <b>GULPINGTON</b></div>
+        <div id="score">Score: 0</div>
+        <div id="status">Status: Ready</div>
+        <div>Controls: W/S move • A/D turn • Space jump • I inventory • E interact</div>
+    </div>
+
+    <div id="inventory">
+        <div style="font-weight:700; color:#00ffff; margin-bottom:6px;">Inventory</div>
+        <div>🟡 Tokens: <span id="invTokens">0</span></div>
+        <div>⚡ Speed Boost: <span id="invSpeed">0</span></div>
+        <hr style="border-color:rgba(0,255,255,.25)">
+        <div><b>Shop</b> (stand near the neon shop cube & press <b>E</b>):</div>
+        <ul style="margin:6px 0 0 16px; padding:0;">
+            <li>Speed Boost (20 tokens) — +40% speed for 15s</li>
+        </ul>
+    </div>
+
+    <div id="banner">⚡ SLAM STORM! Bonus tokens!</div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.155.0/build/three.min.js"></script>
+    <script>
+        // ===== Globals =====
+        let scene, camera, renderer;
+        let player, angle = 0, vy = 0, onGround = true;
+        const gravity = -0.015;
+        const keys = {};
+        const tokens = [];
+        const enemies = [];
+        const nametags = [];
+        const buildings = [];
+        const roads = [];
+        const lamps = [];
+        const trees = [];
+        let score = 0;
+        let speedMult = 1.0;
+        let speedBoostTimer = 0;
+        let slamStormTimer = 0;
+
+        const hudScoreEl = document.getElementById('score');
+        const hudStatusEl = document.getElementById('status');
+        const invPanel = document.getElementById('inventory');
+        const invTokens = document.getElementById('invTokens');
+        const invSpeed = document.getElementById('invSpeed');
+        const banner = document.getElementById('banner');
+
+        // Simple shop: neon cube
+        let shop;
+
+        // ===== Setup =====
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+
+            camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 2000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(innerWidth, innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Lights
+            const amb = new THREE.AmbientLight(0x404040, 1.4);
+            scene.add(amb);
+
+            const dir = new THREE.DirectionalLight(0x00ffff, 1.2);
+            dir.position.set(20, 40, 10);
+            scene.add(dir);
+
+            // Ground grid + base plane
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(1000, 1000),
+                new THREE.MeshStandardMaterial({ color: 0x0b0b0b })
+            );
+            ground.rotation.x = -Math.PI / 2;
+            scene.add(ground);
+
+            const grid = new THREE.GridHelper(300, 60, 0x00ffff, 0x003333);
+            scene.add(grid);
+
+            // Roads (simple dark strips)
+            createRoadStrip(0, -80, 200, 12);
+            createRoadStrip(0, 80, 200, 12);
+            createRoadStrip(-80, 0, 12, 200);
+            createRoadStrip(80, 0, 12, 200);
+
+            // Buildings in blocks
+            for (let bx = -60; bx <= 60; bx += 30) {
+                for (let bz = -60; bz <= 60; bz += 30) {
+                    // skip center plaza
+                    if (Math.abs(bx) < 25 && Math.abs(bz) < 25) continue;
+                    const w = 12, d = 12, h = 6 + Math.random() * 18;
+                    createBuilding(bx, h / 2, bz, w, h, d);
+                }
+            }
+
+            // Trees scattering
+            for (let i = 0; i < 40; i++) {
+                createTree(randRange(-140, 140), randRange(-140, 140));
+            }
+
+            // Lamps along a road
+            for (let x = -90; x <= 90; x += 30) {
+                createLamp(x, -80);
+                createLamp(x, 80);
+            }
+
+            // Welcome sign arch
+            createWelcomeArch(0, 0, -25, "Welcome to Gulpington");
+
+            // Shop: neon cube near origin
+            shop = new THREE.Mesh(
+                new THREE.BoxGeometry(3, 3, 3),
+                new THREE.MeshStandardMaterial({ color: 0x00ff88, emissive: 0x00ff88, emissiveIntensity: 0.8 })
+            );
+            shop.position.set(12, 1.5, -10);
+            scene.add(shop);
+
+            // Player orb
+            player = new THREE.Mesh(
+                new THREE.SphereGeometry(1, 24, 24),
+                new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: .6 })
+            );
+            player.position.set(0, 1, 6);
+            scene.add(player);
+
+            // Camera initial pos
+            camera.position.set(0, 6.5, -10);
+            camera.lookAt(player.position);
+
+            // Tokens & enemies
+            for (let i = 0; i < 18; i++) spawnToken();
+            spawnEnemy("bob's gulper#402", 1.3);
+            spawnEnemy("zak's gulper#298", 1.6);
+            spawnEnemy("max's gulper#187", 1.2);
+            for (let i = 0; i < 3; i++) spawnEnemy("gulper#" + (200 + Math.floor(Math.random() * 800)), 1.4 + Math.random() * 0.6);
+
+            // Events
+            window.addEventListener('keydown', (e) => {
+                const k = e.key.toLowerCase();
+                keys[k] = true;
+                if (k === 'i') {
+                    invPanel.style.display = (invPanel.style.display === 'none' || !invPanel.style.display) ? 'block' : 'none';
+                }
+                if (k === 'e') tryBuyAtShop();
+            });
+            window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+            window.addEventListener('resize', onResize);
+
+            updateHUD();
+        }
+
+        function onResize() {
+            camera.aspect = innerWidth / innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(innerWidth, innerHeight);
+        }
+
+        // ===== World Builders =====
+        function createRoadStrip(cx, cz, w, d) {
+            const m = new THREE.Mesh(
+                new THREE.PlaneGeometry(w, d),
+                new THREE.MeshStandardMaterial({ color: 0x111111 })
+            );
+            m.rotation.x = -Math.PI / 2;
+            m.position.set(cx, 0.01, cz);
+            scene.add(m);
+            roads.push(m);
+        }
+
+        function createBuilding(x, y, z, w, h, d) {
+            const col = new THREE.Color().setHSL(0.6 + Math.random() * 0.2, 0.6, 0.5);
+            const b = new THREE.Mesh(
+                new THREE.BoxGeometry(w, h, d),
+                new THREE.MeshStandardMaterial({ color: col, emissive: col.clone().multiplyScalar(0.15) })
+            );
+            b.position.set(x, y, z);
+            scene.add(b);
+            buildings.push(b);
+        }
+
+        function createTree(x, z) {
+            const trunk = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.25, 0.25, 2, 8),
+                new THREE.MeshStandardMaterial({ color: 0x8b5a2b })
+            );
+            trunk.position.set(x, 1, z);
+            scene.add(trunk);
+            trees.push(trunk);
+
+            const crown = new THREE.Mesh(
+                new THREE.ConeGeometry(1.2, 2.2, 8),
+                new THREE.MeshStandardMaterial({ color: 0x1fa33a })
+            );
+            crown.position.set(x, 2.9, z);
+            scene.add(crown);
+            trees.push(crown);
+        }
+
+        function createLamp(x, z) {
+            const pole = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.1, 0.1, 3.5, 8),
+                new THREE.MeshStandardMaterial({ color: 0x888888 })
+            );
+            pole.position.set(x, 1.75, z);
+            scene.add(pole);
+            lamps.push(pole);
+
+            const bulb = new THREE.PointLight(0xfff2cc, 0.0, 18); // intensity modulated by day/night
+            bulb.position.set(x, 3.6, z);
+            scene.add(bulb);
+            lamps.push(bulb);
+        }
+
+        function createWelcomeArch(x, y, z, text) {
+            // Two pillars + crossbar
+            const mat = new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: .4 });
+            const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4, 0.6), mat);
+            const pillarR = pillarL.clone();
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(8, 0.6, 0.6), mat);
+
+            pillarL.position.set(x - 4, y + 2, z);
+            pillarR.position.set(x + 4, y + 2, z);
+            bar.position.set(x, y + 4, z);
+
+            scene.add(pillarL, pillarR, bar);
+
+            // Canvas-based text as sprite (no font loader needed)
+            const sprite = makeTextSprite(text, { fill: '#ff61d8', glow: '#00ffff' });
+            sprite.position.set(x, y + 5.2, z);
+            sprite.scale.set(10, 2.5, 1);
+            scene.add(sprite);
+        }
+
+        function makeTextSprite(msg, { fill = '#fff', glow = '#0ff' } = {}) {
+            const c = document.createElement('canvas');
+            const ctx = c.getContext('2d');
+            c.width = 1024; c.height = 256;
+            ctx.clearRect(0, 0, c.width, c.height);
+            ctx.font = 'bold 96px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.shadowColor = glow;
+            ctx.shadowBlur = 24;
+            ctx.fillStyle = fill;
+            ctx.fillText(msg, c.width / 2, c.height / 2);
+            const tex = new THREE.CanvasTexture(c);
+            const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+            return new THREE.Sprite(mat);
+        }
+
+        // ===== Entities =====
+        function spawnToken() {
+            const t = new THREE.Mesh(
+                new THREE.TorusGeometry(0.6, 0.2, 12, 24),
+                new THREE.MeshStandardMaterial({ color: 0xffe866, emissive: 0xffe866, emissiveIntensity: .6 })
+            );
+            t.position.set(randRange(-120, 120), 0.9, randRange(-120, 120));
+            scene.add(t);
+            tokens.push(t);
+        }
+
+        function spawnEnemy(name, size = 1.4) {
+            const e = new THREE.Mesh(
+                new THREE.SphereGeometry(size, 16, 16),
+                new THREE.MeshStandardMaterial({ color: 0xff3b3b, emissive: 0xff3b3b, emissiveIntensity: .45 })
+            );
+            e.position.set(randRange(-90, 90), size, randRange(-90, 90));
+            e.userData = {
+                size,
+                dir: new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize(),
+                wander: Math.random() * Math.PI * 2
+            };
+            scene.add(e);
+            enemies.push(e);
+
+            // Name tag
+            const tag = document.createElement('div');
+            tag.className = 'nametag';
+            tag.textContent = name;
+            document.body.appendChild(tag);
+            nametags.push({ mesh: e, el: tag });
+        }
+
+        // ===== Mechanics =====
+        function tryBuyAtShop() {
+            // near shop within radius
+            const dist = player.position.distanceTo(shop.position);
+            if (dist <= 4) {
+                if (score >= 20) {
+                    score -= 20;
+                    speedBoostTimer = 15 * 60; // ~15 seconds at 60fps
+                    updateHUD("Bought Speed Boost (+40% for 15s)");
+                } else {
+                    updateHUD("Not enough tokens (need 20)");
+                }
+            } else {
+                updateHUD("Move closer to the neon shop cube and press E");
+            }
+        }
+
+        function startSlamStorm() {
+            slamStormTimer = 15 * 60; // 15 sec bonus
+            banner.style.display = 'block';
+            updateHUD("SLAM STORM active!");
+        }
+
+        // ===== Loop =====
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Day-night cycle
+            const t = Date.now() * 0.0001;
+            const night = (Math.sin(t * Math.PI * 2) + 1) / 2; // 0..1
+            const sky = new THREE.Color().setHSL(0.6, 0.6, 0.1 + 0.25 * (1 - night));
+            renderer.setClearColor(sky);
+
+            // Lamp brightness up at night
+            for (let i = 0; i < lamps.length; i++) {
+                if (lamps[i].isPointLight) lamps[i].intensity = 1.0 * night;
+            }
+
+            // Controls
+            const baseSpeed = 0.24;
+            if (speedBoostTimer > 0) { speedMult = 1.4; speedBoostTimer--; } else { speedMult = 1.0; }
+            const moveSpeed = baseSpeed * speedMult;
+            const rotSpeed = 0.05;
+
+            // Turning: D = left, K = right (kept your preference)
+            if (keys['a']) angle += rotSpeed;
+            if (keys['d']) angle -= rotSpeed;
+
+            // Movement
+            const dir = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+            let next = player.position.clone();
+            if (keys['w']) next.add(dir.clone().multiplyScalar(moveSpeed));
+            if (keys['s']) next.add(dir.clone().multiplyScalar(-moveSpeed));
+
+            // Jump (space)
+            if (keys[' '] && onGround) { vy = 0.23; onGround = false; }
+            vy += gravity;
+            next.y = player.position.y + vy;
+
+            if (next.y <= 1) { next.y = 1; vy = 0; onGround = true; }
+
+            // Building collision (simple AABB with a soft margin)
+            const blocked = collidesWithBuildings(next, 1.0);
+            if (!blocked) player.position.copy(next);
+
+            // Camera follow
+            camera.position.set(
+                player.position.x - Math.sin(angle) * 9,
+                player.position.y + 6.5,
+                player.position.z - Math.cos(angle) * 9
+            );
+            camera.lookAt(player.position);
+
+            // Spin & collect tokens
+            for (let i = tokens.length - 1; i >= 0; i--) {
+                const tk = tokens[i];
+                tk.rotation.x += 0.04; tk.rotation.y += 0.04;
+                if (player.position.distanceTo(tk.position) < 1.4) {
+                    scene.remove(tk);
+                    tokens.splice(i, 1);
+                    score += (slamStormTimer > 0 ? 2 : 1); // double during storm
+                    updateHUD("Collected token");
+                    spawnToken();
+                }
+            }
+
+            // Occasionally trigger Slam Storm
+            if (slamStormTimer <= 0 && Math.random() < 0.002) startSlamStorm();
+            if (slamStormTimer > 0) {
+                slamStormTimer--;
+                // spawn extra tokens during storm
+                if (Math.random() < 0.2 && tokens.length < 50) spawnToken();
+                if (slamStormTimer === 0) banner.style.display = 'none';
+            }
+
+            // Enemies wander and collide with player
+            enemies.forEach((e, idx) => {
+                e.userData.wander += (Math.random() - 0.5) * 0.05;
+                const turn = Math.sin(e.userData.wander) * 0.03;
+                e.userData.dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), turn);
+                e.position.add(e.userData.dir.clone().multiplyScalar(0.07));
+                // keep near play area
+                e.position.x = THREE.MathUtils.clamp(e.position.x, -150, 150);
+                e.position.z = THREE.MathUtils.clamp(e.position.z, -150, 150);
+
+                // Collision with player
+                if (player.position.distanceTo(e.position) < 1.0 + e.userData.size * 0.6) {
+                    alert("💀 You were gulped! Final Score: " + score);
+                    location.reload();
+                }
+            });
+
+            // Update nametag screen positions
+            updateNametags();
+
+            // Update inventory UI values and timers
+            invTokens.textContent = score;
+            invSpeed.textContent = (speedBoostTimer > 0 ? 'Active' : '0');
+
+            renderer.render(scene, camera);
+        }
+
+        function collidesWithBuildings(pos, radius) {
+            for (const b of buildings) {
+                const bw = b.geometry.parameters.width / 2 + radius * 0.6;
+                const bd = b.geometry.parameters.depth / 2 + radius * 0.6;
+                const minX = b.position.x - bw, maxX = b.position.x + bw;
+                const minZ = b.position.z - bd, maxZ = b.position.z + bd;
+                const minY = 0, maxY = b.position.y + b.geometry.parameters.height / 2 + 0.1;
+                if (pos.x > minX && pos.x < maxX &&
+                    pos.z > minZ && pos.z < maxZ &&
+                    pos.y < maxY) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function updateNametags() {
+            const w = innerWidth, h = innerHeight;
+            for (const tag of nametags) {
+                const p = tag.mesh.position.clone().project(camera);
+                const x = (p.x * 0.5 + 0.5) * w;
+                const y = (-p.y * 0.5 + 0.5) * h - 18;
+                tag.el.style.left = x + 'px';
+                tag.el.style.top = y + 'px';
+                // hide if behind camera
+                tag.el.style.display = (p.z > 1 ? 'none' : 'block');
+            }
+        }
+
+        function updateHUD(msg) {
+            hudScoreEl.textContent = `Score: ${score}`;
+            if (msg) {
+                hudStatusEl.textContent = `Status: ${msg}`;
+                // fade back to Ready after short delay
+                clearTimeout(updateHUD._t);
+                updateHUD._t = setTimeout(() => hudStatusEl.textContent = 'Status: Ready', 1500);
+            }
+        }
+
+        function randRange(a, b) { return a + Math.random() * (b - a); }
+    </script>
+</body>
+
+</html>
